@@ -1,0 +1,466 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Dynamic Heap Profiler & Leak Analyzer</title>
+  <script src="/chart.min.js"></script>
+  <style>
+    :root {
+      --bg-main: #050507;
+      --bg-card: #0e0f13;
+      --bg-elevated: #16181f;
+      --border: #232630;
+      --sage: #84a98c;
+      --sage-soft: #a3c4ab;
+      --slate-blue: #8fa8c8;
+      --lavender: #b4a7d6;
+      --muted-rose: #d98a96;
+      --muted-amber: #d4b483;
+      --text-main: #eceff4;
+      --text-secondary: #c5ccd8;
+      --text-muted: #8b94a5;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Segoe UI', system-ui, -apple-system, sans-serif; }
+    body {
+      background: var(--bg-main);
+      color: var(--text-main);
+      padding: 24px 32px;
+      min-height: 100vh;
+    }
+
+    .container { max-width: 1340px; margin: 0 auto; }
+
+    header {
+      display: flex; justify-content: space-between; align-items: center;
+      flex-wrap: wrap; gap: 16px; margin-bottom: 20px;
+      padding: 18px 22px; background: var(--bg-card);
+      border: 1px solid var(--border); border-radius: 16px;
+      box-shadow: 0 6px 24px rgba(0, 0, 0, 0.2);
+    }
+    .title-group h1 { font-size: 1.5rem; font-weight: 600; letter-spacing: -0.3px; display: flex; align-items: center; gap: 10px; color: var(--text-main); }
+    .badge {
+      background: rgba(143, 168, 200, 0.14); color: var(--slate-blue);
+      border: 1px solid rgba(143, 168, 200, 0.3); font-size: 0.74rem;
+      padding: 3px 11px; border-radius: 999px; font-weight: 500;
+    }
+    .target-info { color: var(--text-muted); font-size: 0.88rem; margin-top: 6px; display: flex; align-items: center; gap: 8px; }
+    .target-pill {
+      background: var(--bg-elevated); color: var(--sage-soft);
+      border: 1px solid var(--border); padding: 2px 10px; border-radius: 6px;
+      font-family: 'Cascadia Code', monospace; font-size: 0.84rem;
+    }
+
+    .actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    select, button {
+      border-radius: 10px; padding: 9px 14px; font-size: 0.87rem;
+      font-weight: 500; transition: all 0.2s ease;
+    }
+    select {
+      background: var(--bg-elevated); color: var(--text-secondary);
+      border: 1px solid var(--border); cursor: pointer; outline: none; min-width: 165px;
+    }
+    select:focus { border-color: var(--slate-blue); }
+    button { border: none; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
+    .btn-icon { padding: 9px 11px; background: var(--bg-elevated); color: var(--text-secondary); border: 1px solid var(--border); }
+    .btn-icon:hover { border-color: var(--slate-blue); color: var(--text-main); }
+    .btn-secondary { background: var(--bg-elevated); color: var(--text-secondary); border: 1px solid var(--border); }
+    .btn-secondary:hover { background: #2d323d; color: var(--text-main); }
+    .upload-btn {
+      background: #3b4d5e;
+      color: #f1f5f9; border: 1px solid #52697f;
+    }
+    .upload-btn:hover { background: #465b6f; }
+    input[type="file"] { display: none; }
+
+    .dropzone {
+      border: 1.5px dashed var(--border); border-radius: 12px; padding: 13px; text-align: center;
+      background: rgba(28, 31, 38, 0.6); color: var(--text-muted); margin-bottom: 22px;
+      transition: all 0.2s ease; cursor: pointer; font-size: 0.88rem;
+    }
+    .dropzone strong { color: var(--slate-blue); font-weight: 600; }
+    .dropzone.dragover, .dropzone:hover { border-color: var(--slate-blue); background: rgba(143, 168, 200, 0.08); color: var(--text-main); }
+
+    .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px; margin-bottom: 22px; }
+    .kpi-card {
+      background: var(--bg-card); border: 1px solid var(--border); border-radius: 14px;
+      padding: 18px 20px; position: relative; overflow: hidden;
+    }
+    .kpi-card::before { content: ""; position: absolute; top: 0; left: 0; width: 4px; height: 100%; background: var(--accent); opacity: 0.85; }
+    .kpi-label { font-size: 0.74rem; text-transform: uppercase; letter-spacing: 0.8px; color: var(--text-muted); font-weight: 600; }
+    .kpi-value { font-size: 1.8rem; font-weight: 600; margin-top: 8px; color: var(--val-color); }
+
+    .charts-grid { display: grid; grid-template-columns: 1fr 1.35fr; gap: 20px; margin-bottom: 22px; }
+    @media (max-width: 900px) { .charts-grid { grid-template-columns: 1fr; } }
+    .panel {
+      background: var(--bg-card); border: 1px solid var(--border); border-radius: 14px;
+      padding: 20px;
+    }
+    .panel-title {
+      font-size: 0.95rem; font-weight: 600; margin-bottom: 14px; color: var(--text-secondary);
+      display: flex; justify-content: space-between; align-items: center;
+      padding-bottom: 10px; border-bottom: 1px solid var(--border);
+    }
+    .chart-box { position: relative; height: 220px; display: flex; align-items: center; justify-content: center; }
+
+    .middle-grid { display: grid; grid-template-columns: 1.4fr 1fr; gap: 20px; margin-bottom: 22px; }
+    @media (max-width: 980px) { .middle-grid { grid-template-columns: 1fr; } }
+
+    table { width: 100%; border-collapse: collapse; }
+    th {
+      text-align: left; padding: 11px 14px; background: var(--bg-elevated);
+      color: var(--text-secondary); font-size: 0.77rem; text-transform: uppercase;
+      letter-spacing: 0.6px; border-bottom: 1px solid var(--border);
+    }
+    td { padding: 12px 14px; border-bottom: 1px solid var(--border); font-size: 0.89rem; }
+    tr:hover td { background: rgba(143, 168, 200, 0.05); }
+    .mono { font-family: 'Cascadia Code', monospace; color: var(--slate-blue); }
+    .size-pill {
+      background: rgba(217, 138, 150, 0.14); color: #e6a4ae;
+      border: 1px solid rgba(217, 138, 150, 0.35); padding: 3px 10px;
+      border-radius: 6px; font-weight: 500; font-size: 0.82rem;
+    }
+    .loc-text { color: var(--text-main); font-family: 'Cascadia Code', monospace; font-size: 0.84rem; }
+
+    pre.console {
+      background: #08090c; border: 1px solid var(--border); border-radius: 10px;
+      padding: 14px; color: var(--text-secondary); font-family: 'Cascadia Code', monospace;
+      font-size: 0.84rem; line-height: 1.55; max-height: 240px; overflow-y: auto; white-space: pre-wrap;
+    }
+
+    .code-viewer {
+      background: #08090c; border: 1px solid var(--border); border-radius: 10px;
+      max-height: 300px; overflow-y: auto; font-family: 'Cascadia Code', monospace; font-size: 0.84rem;
+    }
+    .code-line { display: flex; padding: 3px 12px; line-height: 1.5; border-left: 3px solid transparent; color: var(--text-secondary); }
+    .code-line.leak-highlight {
+      background: rgba(217, 138, 150, 0.14);
+      border-left-color: var(--muted-rose);
+      color: #f5d0d6;
+    }
+    .line-num { width: 42px; color: #5c6475; user-select: none; flex-shrink: 0; }
+    .leak-highlight .line-num { color: var(--muted-rose); font-weight: 600; }
+    .line-code { white-space: pre; overflow-x: auto; }
+    .leak-tag {
+      margin-left: auto; background: rgba(217, 138, 150, 0.25); color: #f5d0d6;
+      border: 1px solid rgba(217, 138, 150, 0.4); font-size: 0.72rem;
+      padding: 1px 8px; border-radius: 4px; font-weight: 500; flex-shrink: 0;
+    }
+
+    .error-banner {
+      display: none; background: rgba(217, 138, 150, 0.15); border: 1px solid var(--muted-rose);
+      color: #f5d0d6; padding: 14px 18px; border-radius: 10px; margin-bottom: 20px;
+      white-space: pre-wrap; font-family: monospace;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div class="title-group">
+        <h1>⚡ Dynamic Heap Profiler <span class="badge">LD_PRELOAD + addr2line</span></h1>
+        <div class="target-info">Active Target: <span class="target-pill" id="targetName">None</span></div>
+      </div>
+      <div class="actions">
+        <select id="workspaceFiles" title="Select C/C++ file from workspace"></select>
+        <button type="button" class="btn-icon" onclick="loadWorkspaceFiles()" title="Refresh file list">↻</button>
+        <button type="button" class="btn-secondary" onclick="runSelectedFile()">▶ Run Selected</button>
+        <button type="button" class="btn-secondary" onclick="exportReport()">⬇ Export JSON</button>
+        <input type="file" id="fileInput" onchange="uploadFile(this.files[0]); this.value='';" />
+        <button type="button" class="upload-btn" onclick="document.getElementById('fileInput').click()">
+          📂 Upload .C / .CPP
+        </button>
+      </div>
+    </header>
+
+    <div id="errorBanner" class="error-banner"></div>
+
+    <div class="dropzone" id="dropzone" onclick="document.getElementById('fileInput').click()">
+      Drag & Drop any <strong>.c</strong> or <strong>.cpp</strong> file here, or select a test case from the workspace dropdown above
+    </div>
+
+    <div class="kpi-grid">
+      <div class="kpi-card" style="--accent: #8fa8c8; --val-color: #cbd8ea;">
+        <div class="kpi-label">Total Allocated</div>
+        <div class="kpi-value" id="kpiAllocated">0 B</div>
+      </div>
+      <div class="kpi-card" style="--accent: #84a98c; --val-color: #b7d3bd;">
+        <div class="kpi-label">Total Freed</div>
+        <div class="kpi-value" id="kpiFreed">0 B</div>
+      </div>
+      <div class="kpi-card" style="--accent: #d98a96; --val-color: #eab3bc;">
+        <div class="kpi-label">Leaked Memory</div>
+        <div class="kpi-value" id="kpiLeaked">0 B</div>
+      </div>
+      <div class="kpi-card" style="--accent: #b4a7d6; --val-color: #cfc6e6;">
+        <div class="kpi-label">Peak Heap Usage</div>
+        <div class="kpi-value" id="kpiPeak">0 B</div>
+      </div>
+      <div class="kpi-card" style="--accent: #d4b483; --val-color: #e5cfa8;">
+        <div class="kpi-label">Double-Free Alerts</div>
+        <div class="kpi-value" id="kpiDoubleFree">0</div>
+      </div>
+    </div>
+
+    <div class="charts-grid">
+      <div class="panel">
+        <div class="panel-title">Heap Memory Health Ratio (Freed vs. Leaked)</div>
+        <div class="chart-box">
+          <canvas id="memoryChart"></canvas>
+        </div>
+      </div>
+      <div class="panel">
+        <div class="panel-title">Intercepted Dynamic Memory API Calls</div>
+        <div class="chart-box">
+          <canvas id="callsChart"></canvas>
+        </div>
+      </div>
+    </div>
+
+    <div class="middle-grid">
+      <div class="panel">
+        <div class="panel-title">🔍 Detected Memory Leaks & Exact Line Mapping (<span id="leakCount">0</span>)</div>
+        <table>
+          <thead>
+            <tr>
+              <th>Heap Address</th>
+              <th>Leaked Size</th>
+              <th>Function & Source Line</th>
+            </tr>
+          </thead>
+          <tbody id="leaksTableBody">
+            <tr><td colspan="3" style="text-align:center; color: var(--text-muted);">Run a target file to inspect heap leaks</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="panel">
+        <div class="panel-title">🖥️ Program Output & Runtime Alerts</div>
+        <pre class="console" id="consoleOutput">Waiting for execution...</pre>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-title">
+        <span>📄 Inspected Source Code (Leak Lines Highlighted)</span>
+        <span style="font-size: 0.8rem; color: var(--text-muted);" id="codeLinesBadge">0 lines</span>
+      </div>
+      <div class="code-viewer" id="codeViewer"></div>
+    </div>
+  </div>
+
+  <script>
+    let memoryChart, callsChart, latestReport = null;
+
+    function initCharts() {
+      memoryChart = new Chart(document.getElementById('memoryChart'), {
+        type: 'doughnut',
+        data: {
+          labels: ['Freed Memory (Bytes)', 'Leaked Memory (Bytes)'],
+          datasets: [{
+            data: [1, 0],
+            backgroundColor: ['#7da286', '#cf8490'],
+            borderColor: '#0e0f13',
+            borderWidth: 3,
+            hoverOffset: 5
+          }]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          cutout: '66%',
+          plugins: {
+            legend: { position: 'bottom', labels: { color: '#c5ccd8', padding: 16, font: { size: 12 } } }
+          }
+        }
+      });
+
+      callsChart = new Chart(document.getElementById('callsChart'), {
+        type: 'bar',
+        data: {
+          labels: ['malloc()', 'calloc()', 'realloc()', 'free()'],
+          datasets: [{
+            data: [0, 0, 0, 0],
+            backgroundColor: ['#849ec2', '#a89cc8', '#ccb084', '#7da286'],
+            borderRadius: 8,
+            barThickness: 40
+          }]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: { legend: { display: false } },
+          scales: {
+            x: { ticks: { color: '#c5ccd8', font: { weight: '500' } }, grid: { color: 'rgba(255,255,255,0.03)' } },
+            y: { ticks: { color: '#8b94a5', stepSize: 1 }, grid: { color: 'rgba(255,255,255,0.05)' }, beginAtZero: true }
+          }
+        }
+      });
+    }
+
+    function showError(msg) {
+      const banner = document.getElementById('errorBanner');
+      banner.style.display = 'block';
+      banner.textContent = msg;
+    }
+
+    function clearError() {
+      document.getElementById('errorBanner').style.display = 'none';
+    }
+
+    function renderSourceCode(codeText, leaks) {
+      const viewer = document.getElementById('codeViewer');
+      viewer.innerHTML = '';
+      if (!codeText) return;
+
+      const leakMap = {};
+      (leaks || []).forEach(l => {
+        if (l.line) leakMap[l.line] = (leakMap[l.line] || 0) + l.size;
+      });
+
+      const lines = codeText.split('\n');
+      document.getElementById('codeLinesBadge').textContent = `${lines.length} lines`;
+
+      lines.forEach((text, idx) => {
+        const lineNum = idx + 1;
+        const leakedSize = leakMap[lineNum];
+        const row = document.createElement('div');
+        row.className = 'code-line' + (leakedSize ? ' leak-highlight' : '');
+
+        const numSpan = document.createElement('span');
+        numSpan.className = 'line-num';
+        numSpan.textContent = lineNum;
+
+        const codeSpan = document.createElement('span');
+        codeSpan.className = 'line-code';
+        codeSpan.textContent = text;
+
+        row.appendChild(numSpan);
+        row.appendChild(codeSpan);
+
+        if (leakedSize) {
+          const tag = document.createElement('span');
+          tag.className = 'leak-tag';
+          tag.textContent = `⚠ Leaked ${leakedSize} B`;
+          row.appendChild(tag);
+        }
+        viewer.appendChild(row);
+      });
+    }
+
+    function updateDashboard(data) {
+      clearError();
+      latestReport = data;
+      document.getElementById('targetName').textContent = data.target_program || 'Unknown';
+      document.getElementById('kpiAllocated').textContent = `${data.total_allocated} B`;
+      document.getElementById('kpiFreed').textContent = `${data.total_freed} B`;
+      document.getElementById('kpiLeaked').textContent = `${data.leaked_bytes} B`;
+      document.getElementById('kpiPeak').textContent = `${data.peak_usage} B`;
+      document.getElementById('kpiDoubleFree').textContent = data.double_frees;
+
+      const freed = data.total_freed || 0;
+      const leaked = data.leaked_bytes || 0;
+      memoryChart.data.datasets[0].data = (freed === 0 && leaked === 0) ? [1, 0] : [freed, leaked];
+      memoryChart.update();
+
+      callsChart.data.datasets[0].data = [
+        data.malloc_calls, data.calloc_calls, data.realloc_calls, data.free_calls
+      ];
+      callsChart.update();
+
+      const leaks = data.leaks || [];
+      document.getElementById('leakCount').textContent = leaks.length;
+      const tbody = document.getElementById('leaksTableBody');
+      tbody.innerHTML = '';
+
+      if (leaks.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="3" style="text-align:center; color: #a3c4ab; padding: 18px; font-weight: 500;">✅ Zero memory leaks detected in user code!</td></tr>`;
+      } else {
+        leaks.forEach(leak => {
+          const row = `
+            <tr>
+              <td class="mono">${leak.address}</td>
+              <td><span class="size-pill">${leak.size} Bytes</span></td>
+              <td class="loc-text">${leak.location || 'N/A'}</td>
+            </tr>
+          `;
+          tbody.insertAdjacentHTML('beforeend', row);
+        });
+      }
+
+      document.getElementById('consoleOutput').textContent = data.console_output || '(Program exited cleanly with no stdout/stderr output)';
+      renderSourceCode(data.source_code || '', leaks);
+    }
+
+    function exportReport() {
+      if (!latestReport) return;
+      const blob = new Blob([JSON.stringify(latestReport, null, 2)], { type: 'application/json' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `heap_report_${latestReport.target_program || 'target'}.json`;
+      a.click();
+    }
+
+    async function loadWorkspaceFiles() {
+      try {
+        const res = await fetch('/api/files');
+        const data = await res.json();
+        const select = document.getElementById('workspaceFiles');
+        const current = select.value;
+        select.innerHTML = '';
+        (data.files || []).forEach(f => {
+          const opt = document.createElement('option');
+          opt.value = f;
+          opt.textContent = f;
+          select.appendChild(opt);
+        });
+        if (current && [...select.options].some(o => o.value === current)) {
+          select.value = current;
+        } else if ([...select.options].some(o => o.value === 'test_app.c')) {
+          select.value = 'test_app.c';
+        }
+      } catch (e) {}
+    }
+
+    async function runSelectedFile() {
+      const fname = document.getElementById('workspaceFiles').value || 'test_app.c';
+      try {
+        const res = await fetch(`/api/run-file?name=${encodeURIComponent(fname)}`);
+        const data = await res.json();
+        if (!res.ok) return showError(data.error || 'Execution failed');
+        updateDashboard(data);
+      } catch (err) {
+        showError('Server connection error: ' + err.message);
+      }
+    }
+
+    async function uploadFile(file) {
+      if (!file) return;
+      const formData = new FormData();
+      formData.append('file', file);
+
+      try {
+        const res = await fetch('/api/upload', { method: 'POST', body: formData });
+        const data = await res.json();
+        if (!res.ok) return showError(data.error || 'Upload failed');
+        updateDashboard(data);
+      } catch (err) {
+        showError('Upload error: ' + err.message);
+      }
+    }
+
+    const dz = document.getElementById('dropzone');
+    dz.addEventListener('dragover', e => { e.preventDefault(); dz.classList.add('dragover'); });
+    dz.addEventListener('dragleave', () => dz.classList.remove('dragover'));
+    dz.addEventListener('drop', e => {
+      e.preventDefault();
+      dz.classList.remove('dragover');
+      if (e.dataTransfer.files.length) uploadFile(e.dataTransfer.files[0]);
+    });
+
+    initCharts();
+    loadWorkspaceFiles().then(() => runSelectedFile());
+  </script>
+</body>
+</html>
